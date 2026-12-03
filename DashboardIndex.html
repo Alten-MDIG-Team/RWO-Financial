@@ -602,7 +602,8 @@
               <div class="lg"><span class="sw" style="background:var(--c-mt)"></span> Meetings &amp; Mgt</div>
               <div class="lg"><span class="sw" style="background:var(--c-vac)"></span> Leave</div>
               <div class="lg"><span class="lg-line"></span> Global capacity</div>
-              <div class="lg"><span class="capa-n">12</span> Deliverables delivered (the chips filter these counts only)</div>
+              <div class="lg"><span class="capa-n">12</span> Deliverables delivered</div>
+              <div class="lg hidden" id="capa-lg-missing"><span style="display:inline-block;width:12px;height:12px;border-radius:3px;border:1.5px dashed #94a3b8"></span> No capacity data</div>
             </div>
             <div class="fbar" id="fb-sum-capa"></div>
           </div>
@@ -617,6 +618,10 @@
           <div class="flex mt-2">
             <div style="width:46px" class="shrink-0"></div>
             <div class="flex-1 flex" id="capa-labels"></div>
+          </div>
+          <div class="flex">
+            <div style="width:46px" class="shrink-0"></div>
+            <div class="flex-1 text-xs font-semibold text-amber-600 mt-2" id="capa-cover"></div>
           </div>
         </div>
       </div>
@@ -1683,13 +1688,14 @@
         return;
       }
 
-      const rawMax = Math.max(...capaData.map(d => Math.max(d.operational + d.meeting + d.vacation, d.global)));
+      const rawMax = Math.max(1, ...capaData.map(d => Math.max(d.operational + d.meeting + d.vacation, d.global)));
       const sc = niceScale(rawMax, 4, false);
       drawGrid('capa-grid', 'capa-yaxis', sc, v => v + 'h');
 
       const n = capaData.length;
       const lblStep = n > 40 ? 4 : n > 26 ? 2 : 1;
-      const pts = [];
+      const pts = [], lines = [];   // the capacity line breaks over weeks without data
+      const flush = () => { if (pts.length > 1) lines.push(pts.join(' ')); pts.length = 0; };
       const seg = (h, color, top) => h > 0
         ? `<div style="height:${h}%;background:${color};border-top:2px solid #fff;background-clip:padding-box;${top ? 'border-radius:5px 5px 0 0;' : ''}"></div>` : '';
 
@@ -1698,11 +1704,28 @@
         const mtH = d.meeting / sc.max * 100;
         const vacH = d.vacation / sc.max * 100;
         const globH = d.global / sc.max * 100;
-        pts.push(`${((i + 0.5) / n * 100).toFixed(3)},${(100 - globH).toFixed(3)}`);
+        if (d.missing) flush(); else pts.push(`${((i + 0.5) / n * 100).toFixed(3)},${(100 - globH).toFixed(3)}`);
 
         const topIsVac = vacH > 0, topIsMt = !topIsVac && mtH > 0;
         const col = document.createElement('div');
         col.className = 'hov flex-1 h-full cursor-pointer px-[2px]';
+        if (d.missing) {
+          col.innerHTML = `
+          <div class="band"></div>
+          <div class="relative h-full mx-auto" style="max-width:40px;z-index:1;border:1.5px dashed #cbd5e1;border-bottom:0;border-radius:5px 5px 0 0;background:repeating-linear-gradient(135deg,#f8fafc 0 6px,#f1f5f9 6px 12px)"></div>
+          ${counts[d.week] ? `<div class="absolute left-0 right-0 text-center pointer-events-none" style="bottom:7px;z-index:3"><span class="capa-n">${counts[d.week]}</span></div>` : ''}
+          <div class="tip ${tipAlign(i, n)}" style="bottom:calc(100% + 8px)">
+            <div class="tt">Week ${d.week}</div>
+            <div class="tr"><span>No capacity data in RWO-CAPA</span></div>
+            <div class="tr"><span>Deliverables delivered</span><span class="tabular">${counts[d.week] || 0}</span></div>
+          </div>`;
+          container.appendChild(col);
+          const lbl = document.createElement('div');
+          lbl.className = 'flex-1 xl';
+          lbl.textContent = (i % lblStep === 0) ? 'W' + d.week : '';
+          labels.appendChild(lbl);
+          return;
+        }
         col.innerHTML = `
           <div class="band"></div>
           <div class="relative h-full flex flex-col justify-end mx-auto" style="max-width:40px;z-index:1">
@@ -1726,8 +1749,9 @@
         labels.appendChild(lbl);
       });
 
+      flush();
       if (capaData.some(d => d.global > 0)) {
-        line.innerHTML = `<polyline points="${pts.join(' ')}" fill="none" stroke="#1e293b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`;
+        line.innerHTML = lines.map(l => `<polyline points="${l}" fill="none" stroke="#1e293b" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`).join('');
       }
     }
 
@@ -2489,11 +2513,27 @@
       setBadge('load-badge', p, setGauge('load-gauge', { display: capa ? p.toFixed(1) + '%' : '—', percent: p, target: 100, idle: !capa, minLabel: '0%', maxLabel: '100%', label: 'Load vs capacity', status: st }));
     }
     function rSumCapa(f) {
-      const list = capaFor(f.per).slice().sort((a, b) => a.week - b.week);
+      // Every week of the period is drawn (up to the current week), even when RWO-CAPA has no column for it,
+      // so missing capacity data is visible instead of the axis silently starting late.
+      const p = f.per, t = todayD(), rolling = p.mode === 'd31' || p.mode === 'd7';
+      const cut = p.year === t.getFullYear() ? getIsoWeek(t) : getIsoWeek(new Date(p.year, 11, 28));
+      let weeks;
+      if (rolling) {
+        const [a, z] = perRange(p); weeks = [];
+        for (let d = new Date(a); d <= z; d.setDate(d.getDate() + 1)) { const w = getIsoWeek(d); if (weeks.indexOf(w) === -1) weeks.push(w); }
+      } else if (p.mode === 'all') weeks = Array.from({ length: cut }, (_, i) => i + 1);
+      else weeks = [...(perWeeks(p) || [])].filter(w => w <= cut).sort((a, b) => a - b);
+      const byWeek = {};
+      RAW.capa.forEach(c => { byWeek[c.week] = c; });
+      const list = weeks.map(w => byWeek[w] || { week: w, operational: 0, meeting: 0, vacation: 0, global: 0, missing: true });
       const counts = {};
-      rowsOf(f).forEach(r => { if (r.y === f.per.year || f.per.mode === 'd31' || f.per.mode === 'd7') counts[r.wk] = (counts[r.wk] || 0) + 1; });
-      const tot = list.reduce((s, c) => s + (counts[c.week] || 0), 0);
+      rowsOf(f).forEach(r => { counts[r.wk] = (counts[r.wk] || 0) + 1; });
+      const tot = weeks.reduce((s, w) => s + (counts[w] || 0), 0);
+      const have = list.filter(c => !c.missing).map(c => c.week);
       $('capa-total').textContent = tot + ' deliverable(s)';
+      $('capa-lg-missing').classList.toggle('hidden', have.length === list.length);
+      $('capa-cover').textContent = !have.length ? 'No capacity data in RWO-CAPA for this period'
+        : have.length === list.length ? '' : `Capacity data in RWO-CAPA: ${have.length} of ${list.length} weeks (W${have[0]}–W${have[have.length - 1]})`;
       renderCapa(list, counts);
     }
 
@@ -2910,7 +2950,7 @@
     defSec('sum-eff', F_ALL, rSumEff);
     defSec('sum-occ', ['per'], rSumOcc);
     defSec('sum-load', ['per'], rSumLoad);
-    defSec('sum-capa', F_ALL, rSumCapa, 'all');
+    defSec('sum-capa', ['per'], rSumCapa, 'all');   // whole-team capacity: period only
     defSec('prj-vol', ['per', 'team', 'member', 'type'], rPrjVol);
     defSec('prj-lt', F_ALL, rPrjLt);
     defSec('prj-types', ['per', 'prio', 'team', 'member'], rPrjTypes);
