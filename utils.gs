@@ -16,6 +16,7 @@ function onOpen() {
       // .addItem('Refresh Dashboard', 'combineDashboards')
       // .addItem('Refresh Dashboard API', 'combineDashboardsAPI')
       .addItem('Refresh Dashboard API', 'combineDashboardsAPI2') 
-      .addItem('Generate PDF', 'downloadPDFOneClick')   
+      .addItem('Generate PDF', 'downloadPDFOneClick')
       .addToUi();
+  cpAddMenu_();   // menu « Compétences » (CompetencyCode.js)
 }
