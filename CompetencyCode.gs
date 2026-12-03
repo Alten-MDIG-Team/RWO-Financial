@@ -5,7 +5,7 @@
 //  et alimente les 3 vues « Compétences » de la web app.
 // =====================================================================
 
-const CP_SHEETS = { team: 'Niveaux Équipe', prog: 'Suivi Progression', rules: 'Seuils & Règles' };
+const CP_SHEETS = { team: 'Niveaux Équipe', prog: 'Suivi Progression', rules: 'Seuils & Règles', hist: 'Historique Niveaux' };
 const CP_MIN_EVAL = 5;      // nb minimum de livrables pour évaluer un risque de descente
 const CP_CC_WEEKS = 26;     // historique utilisé pour les cartes de contrôle
 const CP_DEMO_SEED = 2;
@@ -16,31 +16,31 @@ const CP_CC_SHOW = 150;     // nb max de points affichés par carte (les anomali
 const CP_R = { lvlRow: 5, thrRow: 12, parRow: 18, nPar: 8 };
 
 const CP_DEFAULT_LEVELS = [
-  [1, 'Débutant', 'Travail supervisé : chaque livrable est contrôlé (crosscheck) avant envoi',
-   'Gammes simples et standard, saisie des données, préparation des dossiers', 'Gamme Simple, Gamme Standard'],
-  [2, 'Autonome', 'Livre seul sur les gammes courantes, crosscheck par un niveau 3-4 en échantillonnage',
-   'Production gammes simples/standard/révisées, mise à jour du suivi', 'Gamme Simple, Gamme Standard, Gamme Révisée'],
-  [3, 'Confirmé', 'Autonomie complète, peut faire le crosscheck des niveaux 1-2',
-   'Toutes les gammes, crosscheck N1-N2, appui au reporting hebdo (TRM)', 'Gamme Simple à Gamme Complexe'],
-  [4, 'Référent', 'Référent technique : valide les méthodes, forme l\'équipe, traite les cas complexes',
-   'Toutes les gammes + Analyse Technique, formation, revue des NRFT, support FO/BO', 'Toutes les gammes']
+  [1, 'Beginner', 'Aucune auto-livraison (100 % de cross-check requis) · aucun droit de cross-check',
+   'Exécution : Simple & Standard', 'Simple, Standard'],
+  [2, 'Functional', 'Auto-livraison : Simple · Cross-check : Standard',
+   'Exécution : Simple & Standard', 'Simple, Standard'],
+  [3, 'Proficient', 'Auto-livraison : Simple & Standard · Cross-check : Complex',
+   'Exécution : Simple, Standard & Complex', 'Simple, Standard, Complex'],
+  [4, 'TFP (Technical Focal Point)', 'Auto-livraison : tous types de routings · Cross-check : tous types de routings',
+   'Exécution : tous types de routings', 'Tous']
 ];
-// [niveau, volume min, RFT min %, OTD min %, efficacité min %, rework moy. max (h), RFT plancher %, OTD plancher %]
+// [niveau, RFT min % (pour conserver les privilèges), semaines consécutives < seuil avant descente, semaines consécutives >= seuil pour rétablir, score min. d'évaluation % (montée vers ce niveau)]
 const CP_DEFAULT_THR = [
-  [1, 0, 0, 0, 0, 99, 0, 0],
-  [2, 10, 90, 90, 70, 0.40, 85, 85],
-  [3, 20, 95, 95, 80, 0.20, 90, 90],
-  [4, 30, 98, 97, 90, 0.10, 95, 95]
+  [1, 97, 2, 2, ''],
+  [2, 97, 2, 2, 90],
+  [3, 97, 2, 2, 90],
+  [4, 97, 2, 2, 90]
 ];
 const CP_DEFAULT_PARAMS = [
-  ['Fenêtre d\'évaluation (semaines)', 8, 'Période glissante sur laquelle les indicateurs sont calculés'],
-  ['Responsable validation', 'Mouad', 'Personne qui valide les changements de niveau'],
+  ['Fenêtre d\'évaluation (semaines)', 12, 'Historique hebdomadaire analysé pour le RFT et les rétrogradations'],
+  ['Responsable validation', 'Mouad', 'Personne qui valide les montées de niveau (évaluation)'],
   ['Email du responsable', 'mouad@example.com', 'Destinataire des alertes (valeur fictive à remplacer)'],
   ['Notifications email actives', 'NON', 'OUI = les alertes sont réellement envoyées par email'],
   ['Cartes de contrôle : sigma', 3, 'Largeur des limites de contrôle (moyenne ± k × écart-type)'],
   ['Cartes de contrôle : points minimum', 8, 'En dessous, la gamme est « données insuffisantes »'],
   ['Cartes de contrôle : longueur de série', 10, 'N points consécutifs du même côté de la moyenne = anomalie'],
-  ['Mode démo (données fictives)', 'OUI', 'OUI = indicateurs simulés ; NON = calculés depuis l\'onglet DashBoard']
+  ['Mode démo (données fictives)', 'NON', 'OUI = indicateurs simulés ; NON = calculés depuis l\'onglet DashBoard']
 ];
 const CP_DUMMY_NAMES = ['Camille Roy', 'Lucas Bernard', 'Sofia Tremblay', 'Karim Haddad', 'Emma Gagnon', 'Noah Lefebvre', 'Inès Moreau', 'Thomas Pelletier'];
 const CP_DUMMY_LEVELS = [4, 3, 3, 2, 2, 2, 1, 1];
@@ -66,12 +66,15 @@ const CP_DEMO_GAMMES = [
 // ---------------------------------------------------------------------
 //  Menu
 // ---------------------------------------------------------------------
-function onOpen() {
+// Menu « Compétences » : ajouté par l'unique onOpen() de utils.js
+function cpAddMenu_() {
   try {
     SpreadsheetApp.getUi().createMenu('Compétences')
       .addItem('Initialiser les 3 onglets (données fictives)', 'menuSetupCompetency')
       .addItem('Actualiser « Suivi Progression »', 'menuRefreshCompetency')
       .addItem('Notifier le responsable (propositions en attente)', 'menuNotifyCompetency')
+      .addSeparator()
+      .addItem('Appliquer les règles officielles (niveaux 1-4, RFT 97 %)', 'menuApplyRules')
       .addToUi();
   } catch (e) {}
 }
@@ -81,7 +84,14 @@ function menuSetupCompetency() {
 }
 function menuRefreshCompetency() {
   const r = refreshCompetencyTabs();
-  SpreadsheetApp.getUi().alert('Suivi Progression actualisé : ' + r.members + ' membre(s), ' + r.pending + ' proposition(s) en attente.');
+  SpreadsheetApp.getUi().alert('Suivi Progression actualisé : ' + r.members + ' membre(s), ' + r.pending + ' proposition(s) en attente.' +
+    (r.added && r.added.length ? '\n\n' + r.added.length + ' nouveau(x) membre(s) ajouté(s) dans « ' + CP_SHEETS.team + ' » (niveau 1 par défaut, à vérifier) :\n• ' + r.added.join('\n• ') : ''));
+}
+function menuApplyRules() {
+  const ui = SpreadsheetApp.getUi();
+  const ok = ui.alert('Appliquer les règles officielles', 'Cet onglet « ' + CP_SHEETS.rules + ' » va être réécrit avec les niveaux Beginner / Functional / Proficient / TFP et la règle RFT ≥ 97 %. Vos paramètres (email, notifications, sigma…) sont conservés. Continuer ?', ui.ButtonSet.YES_NO);
+  if (ok !== ui.Button.YES) return;
+  ui.alert(cpApplyOfficialRules_());
 }
 function menuNotifyCompetency() {
   const r = notifyResponsible();
@@ -122,7 +132,7 @@ function cpGauss_(rnd) {
 //  Lecture de la configuration et de l'équipe
 // ---------------------------------------------------------------------
 function cpReadRules_(ss) {
-  const rules = { levels: [], thr: {}, params: {}, exists: false };
+  const rules = { levels: [], thr: {}, params: {}, exists: false, legacy: false };
   const sh = ss.getSheetByName(CP_SHEETS.rules);
   const lv = CP_DEFAULT_LEVELS.map(r => r.slice());
   const th = CP_DEFAULT_THR.map(r => r.slice());
@@ -131,14 +141,17 @@ function cpReadRules_(ss) {
     rules.exists = true;
     const a = sh.getRange(CP_R.lvlRow, 1, 4, 5).getValues();
     a.forEach((r, i) => { if (r[0] !== '') lv[i] = r; });
-    const b = sh.getRange(CP_R.thrRow, 1, 4, 8).getValues();
-    b.forEach((r, i) => { if (r[0] !== '') th[i] = r; });
+    rules.legacy = String(sh.getRange(CP_R.thrRow - 1, 2).getValue()).indexOf('Volume') !== -1;   // ancien format (volume / OTD / efficacité…)
+    if (!rules.legacy) {
+      const b = sh.getRange(CP_R.thrRow, 1, 4, 5).getValues();
+      b.forEach((r, i) => { if (r[0] !== '') th[i] = r; });
+    }
     const c = sh.getRange(CP_R.parRow, 1, CP_R.nPar, 3).getValues();
     c.forEach((r, i) => { if (r[1] !== '') pa[i] = r; });
   }
   rules.levels = lv.map(r => ({ level: cpNum_(r[0]), name: String(r[1]), rights: String(r[2]), tasks: String(r[3]), gammes: String(r[4]) }));
   th.forEach(r => {
-    rules.thr[cpNum_(r[0])] = { vol: cpNum_(r[1]), rft: cpNum_(r[2]), otd: cpNum_(r[3]), eff: cpNum_(r[4]), rework: cpNum_(r[5]), floorRft: cpNum_(r[6]), floorOtd: cpNum_(r[7]) };
+    rules.thr[cpNum_(r[0])] = { rft: cpNum_(r[1]) || 97, weeksDown: Math.max(1, cpNum_(r[2]) || 2), weeksUp: Math.max(1, cpNum_(r[3]) || 2), assess: r[4] === '' ? null : cpNum_(r[4]) };
   });
   rules.params = {
     window: Math.max(1, cpNum_(pa[0][1]) || 8), resp: String(pa[1][1]), email: String(pa[2][1]),
@@ -165,7 +178,7 @@ function cpDashboardNames_(ss) {
 }
 
 function cpDefaultTeam_(ss) {
-  const real = cpDashboardNames_(ss).slice(0, 8);
+  const real = cpDashboardNames_(ss);
   const names = real.length >= 3 ? real : CP_DUMMY_NAMES;
   return names.map((n, i) => ({
     name: n, team: i % 3 === 2 ? 'BO' : 'FO', level: CP_DUMMY_LEVELS[i] || 1,
@@ -179,13 +192,15 @@ function cpReadTeam_(ss) {
   const last = sh.getLastRow();
   const out = [];
   if (last >= 4) {
-    const v = sh.getRange(4, 1, last - 3, 10).getValues();
+    const nc = Math.min(12, sh.getMaxColumns());
+    const v = sh.getRange(4, 1, last - 3, nc).getValues();
     v.forEach((r, i) => {
       if (String(r[0]).trim() === '') return;
       out.push({
         name: String(r[0]).trim(), team: String(r[1] || '').trim(), level: Math.min(4, Math.max(1, cpNum_(r[2]) || 1)),
         since: cpIso_(r[5] instanceof Date ? r[5] : null) || String(r[5] || ''), proposal: String(r[6] || '—') || '—',
-        decision: String(r[7] || '—') || '—', comment: String(r[8] || ''), lastEval: cpIso_(r[9] instanceof Date ? r[9] : null) || String(r[9] || ''), row: i + 4
+        decision: String(r[7] || '—') || '—', comment: String(r[8] || ''), lastEval: cpIso_(r[9] instanceof Date ? r[9] : null) || String(r[9] || ''), row: i + 4,
+        assessScore: (r[10] === '' || r[10] === undefined) ? null : cpNum_(r[10]), assessDate: cpIso_(r[11] instanceof Date ? r[11] : null) || String(r[11] || '')
       });
     });
   }
@@ -263,17 +278,6 @@ function cpDemoItems_(team, today) {
 // ---------------------------------------------------------------------
 //  Évaluation
 // ---------------------------------------------------------------------
-function cpCriteria_(stats, req) {
-  const mk = (key, label, value, need, dir, unit) => ({ key: key, label: label, value: value, need: need, dir: dir, unit: unit, ok: dir === '>=' ? value >= need : value <= need });
-  return [
-    mk('vol', 'Volume', stats.n, req.vol, '>=', ''),
-    mk('rft', 'RFT', stats.rftPct, req.rft, '>=', '%'),
-    mk('otd', 'OTD', stats.otdPct, req.otd, '>=', '%'),
-    mk('eff', 'Efficacité', stats.effPct, req.eff, '>=', '%'),
-    mk('rework', 'Rework moy.', stats.reworkAvg, req.rework, '<=', 'h')
-  ];
-}
-
 function cpMemberStats_(list) {
   let rftT = 0, rftF = 0, otdT = 0, otdF = 0, tg = 0, ac = 0, rw = 0;
   list.forEach(it => {
@@ -291,36 +295,87 @@ function cpMemberStats_(list) {
   };
 }
 
-function cpEvaluateMember_(m, stats, rules) {
+// RFT hebdomadaire (semaines complètes, lundi → dimanche) sur la fenêtre
+function cpWeekStart_(d) {
+  const day = (d.getDay() + 6) % 7;
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - day);
+}
+function cpIsoWeekNo_(d) {
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const dn = t.getUTCDay() || 7;
+  t.setUTCDate(t.getUTCDate() + 4 - dn);
+  const y0 = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+  return Math.ceil(((t - y0) / 86400000 + 1) / 7);
+}
+function cpWeeklyRft_(items, today) {
+  const cur = cpWeekStart_(today).getTime();
+  const by = {};
+  items.forEach(it => {
+    if (it.rft !== true && it.rft !== false) return;
+    const ws = cpWeekStart_(it.date).getTime();
+    if (ws >= cur) return;                       // la semaine en cours n'est pas terminée
+    if (!by[ws]) by[ws] = { ws: ws, t: 0, f: 0 };
+    if (it.rft) by[ws].t++; else by[ws].f++;
+  });
+  return Object.keys(by).map(Number).sort((a, b) => a - b).map(k => {
+    const w = by[k], n = w.t + w.f;
+    return { label: 'S' + cpIsoWeekNo_(new Date(k)), rft: cpRound_(w.t / n * 100, 1), n: n };
+  });
+}
+
+// Règle officielle : RFT < seuil pendant N semaines consécutives → descente d'un niveau ;
+// RFT >= seuil pendant M semaines consécutives → niveau rétabli.
+function cpEvaluateMember_(m, stats, rules, weeks) {
   const L = m.level;
-  const res = { status: 'stable', proposal: { type: 'none', to: L }, criteria: [], progress: null, gap: '' };
-  if (L < 4) {
-    res.criteria = cpCriteria_(stats, rules.thr[L + 1] || { vol: 0, rft: 0, otd: 0, eff: 0, rework: 99 });
-    const ok = res.criteria.filter(c => c.ok).length;
-    res.progress = Math.round(ok / res.criteria.length * 100);
-    const failing = res.criteria.filter(c => !c.ok);
-    res.gap = failing.length ? failing.slice(0, 2).map(c => c.label + ' ' + cpRound_(c.value, 2) + c.unit + (c.dir === '>=' ? ' < ' : ' > ') + c.need + c.unit).join(' · ') : 'Tous les critères du niveau ' + (L + 1) + ' sont atteints';
-  } else {
-    res.gap = 'Niveau maximum';
+  const thr = rules.thr[L] || { rft: 97, weeksDown: 2, weeksUp: 2, assess: null };
+  const res = { status: 'stable', proposal: { type: 'none', to: L }, gap: '', downgraded: false, restored: false, counter: '—', effLevel: L };
+  if (stats.n === 0 || !weeks.length) {
+    res.status = 'donnees'; res.gap = 'Aucun livrable sur la fenêtre';
+    cpApplyAssessment_(res, m, rules, L, thr);   // une évaluation saisie reste à décider, même sans livrable récent
+    return res;
   }
-  const floor = rules.thr[L];
-  if (stats.n === 0) { res.status = 'donnees'; res.gap = 'Aucun livrable sur la fenêtre'; return res; }
-  if (L >= 2 && stats.n >= CP_MIN_EVAL && floor && (stats.rftPct < floor.floorRft || stats.otdPct < floor.floorOtd)) {
-    res.status = 'risque';
+  let state = 'normal', bad = 0, good = 0, restored = false;
+  weeks.forEach(w => {
+    if (state === 'normal') {
+      if (w.rft < thr.rft) { bad++; if (bad >= thr.weeksDown) { state = 'down'; good = 0; restored = false; } }
+      else bad = 0;
+    } else {
+      if (w.rft >= thr.rft) { good++; if (good >= thr.weeksUp) { state = 'normal'; bad = 0; restored = true; } }
+      else good = 0;
+    }
+  });
+  const last = weeks[weeks.length - 1];
+  if (L === 1) {
+    res.gap = 'Niveau 1 : aucun privilège à perdre (100 % de cross-check)';
+  } else if (state === 'down') {
+    res.downgraded = true; res.effLevel = L - 1; res.status = 'retrograde';
     res.proposal = { type: 'down', to: L - 1 };
-    const parts = [];
-    if (stats.rftPct < floor.floorRft) parts.push('RFT ' + stats.rftPct + '% < plancher ' + floor.floorRft + '%');
-    if (stats.otdPct < floor.floorOtd) parts.push('OTD ' + stats.otdPct + '% < plancher ' + floor.floorOtd + '%');
-    res.gap = parts.join(' · ');
-  } else if (L < 4 && res.criteria.every(c => c.ok)) {
-    res.status = 'promotion';
-    res.proposal = { type: 'up', to: L + 1 };
+    res.counter = 'Récupération ' + good + ' / ' + thr.weeksUp + ' sem.';
+    res.gap = 'RFT < ' + thr.rft + ' % sur ' + thr.weeksDown + ' semaines consécutives → niveau ' + (L - 1) + ' appliqué. Rétablissement du niveau ' + L + ' après ' + thr.weeksUp + ' semaines ≥ ' + thr.rft + ' %.';
+  } else if (bad > 0) {
+    res.status = 'risque';
+    res.counter = bad + ' / ' + thr.weeksDown + ' sem. < ' + thr.rft + ' %';
+    res.gap = 'Dernière semaine (' + last.label + ') : RFT ' + last.rft + ' % < ' + thr.rft + ' %. Une semaine de plus sous le seuil = descente au niveau ' + (L - 1) + '.';
+  } else {
+    res.counter = 'OK';
+    res.restored = restored;
+    res.gap = restored ? 'Niveau ' + L + ' rétabli (RFT ≥ ' + thr.rft + ' % pendant ' + thr.weeksUp + ' semaines)' : 'RFT ≥ ' + thr.rft + ' % sur les dernières semaines';
   }
+  cpApplyAssessment_(res, m, rules, L, thr);
   return res;
 }
 
+// Évaluation officielle : le score saisi est transmis au responsable, qui décide (monter, descendre ou maintenir)
+function cpApplyAssessment_(res, m, rules, L, thr) {
+  if (m.assessScore === null || m.assessScore === undefined || isNaN(m.assessScore)) return;
+  const ref = (rules.thr[Math.min(4, L + 1)] || thr).assess;
+  res.status = 'promotion';
+  res.proposal = { type: 'review', to: L };
+  res.gap = 'Évaluation : ' + m.assessScore + ' %' + (ref ? ' (référence ' + ref + ' %)' : '') + ' — décision du responsable : monter, descendre ou maintenir';
+}
+
 function cpProposalText_(p) {
-  return p.type === 'up' ? 'Montée → N' + p.to : (p.type === 'down' ? 'Descente → N' + p.to : '—');
+  return p.type === 'review' ? 'Évaluation à décider' : (p.type === 'down' ? 'Rétrogradation auto → N' + p.to : '—');
 }
 
 function cpControlChart_(gamme, items, rules) {
@@ -473,19 +528,23 @@ function cpCompute_() {
   const members = team.map(m => {
     const mine = win.filter(it => key(it.exec) === key(m.name));
     const stats = cpMemberStats_(mine);
-    const ev = cpEvaluateMember_(m, stats, rules);
+    const weeks = cpWeeklyRft_(mine, today);
+    const ev = cpEvaluateMember_(m, stats, rules, weeks);
     const newProp = cpProposalText_(ev.proposal);
     let decision = m.decision;
     if (newProp !== m.proposal) decision = newProp === '—' ? '—' : 'En attente';
+    if (ev.proposal.type === 'down') decision = 'Automatique';
+    else if (decision === 'Automatique') decision = '—';
     const perGamme = {};
     gammes.forEach(g => {
       const sub = mine.filter(it => it.type === g);
       if (sub.length) { const s = cpMemberStats_(sub); perGamme[g] = { n: s.n, rftPct: s.rftPct, effPct: s.effPct }; }
     });
-    const lv = rules.levels.filter(l => l.level === m.level)[0] || { name: '', rights: '', tasks: '', gammes: '' };
+    const lv = rules.levels.filter(l => l.level === ev.effLevel)[0] || { name: '', rights: '', tasks: '', gammes: '' };
     return {
       name: m.name, team: m.team, level: m.level, levelName: lv.name, rights: lv.rights, since: m.since, row: m.row,
-      stats: stats, status: ev.status, criteria: ev.criteria, progress: ev.progress, gap: ev.gap,
+      stats: stats, status: ev.status, gap: ev.gap, effLevel: ev.effLevel, downgraded: ev.downgraded, restored: ev.restored, counter: ev.counter,
+      weeks: weeks.slice(-6), assessScore: m.assessScore, assessDate: m.assessDate,
       proposal: newProp, proposalType: ev.proposal.type, proposalTo: ev.proposal.to, decision: decision, comment: m.comment, perGamme: perGamme
     };
   });
@@ -498,14 +557,205 @@ function cpCompute_() {
 
   return {
     demo: demo, setupDone: rules.exists && tr.exists, generatedAt: new Date().toISOString(),
-    window: rules.params.window, params: rules.params, levels: rules.levels, thresholds: rules.thr,
+    window: rules.params.window, params: rules.params, levels: rules.levels, thresholds: rules.thr, legacyRules: rules.legacy,
     gammes: gammes, members: members, control: control, anova: cpAnova_(ccItems, rules),
-    pending: members.filter(m => m.proposalType !== 'none' && m.decision === 'En attente').length
+    pending: members.filter(m => m.proposalType === 'review' && m.decision === 'En attente').length
   };
 }
 
 function getCompetencyData() {
-  return cpCompute_();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const lock = LockService.getScriptLock();
+  let d = null;
+  if (lock.tryLock(10000)) {
+    try {
+      const added = cpSyncTeam_(ss);
+      d = cpCompute_();
+      cpHistDetect_(ss, d);
+    } catch (e) {} finally { lock.releaseLock(); }
+  }
+  if (!d) d = cpCompute_();
+  d.history = d.demo ? cpDemoHistory_(d.members) : cpHistRead_(ss);
+  return d;
+}
+
+// ---------------------------------------------------------------------
+//  Historique des niveaux (onglet « Historique Niveaux ») : UNE LIGNE PAR CHANGEMENT DE NIVEAU
+//  Colonnes : Date | Membre | Équipe | Ancien niveau | Nouveau niveau | Sens | Motif | Par | Commentaire
+//  Niveau suivi = niveau effectif (niveau officiel, ou niveau rétrogradé tant que la règle RFT s'applique).
+//  Sens  : 'Montée' | 'Descente'
+//  Motif : 'Évaluation' (décision du responsable) | 'Règle RFT' (automatique) | 'Modification manuelle' (onglet Niveaux Équipe)
+//  (valeurs lues par la web app : ne pas les renommer sans mettre à jour CP_HIST_REASON dans DashboardIndex.html)
+//  Le dernier niveau connu de chaque membre est mémorisé dans les propriétés du script (clé CP_HIST_STATE_KEY) :
+//  un membre vu pour la première fois n'ajoute aucune ligne.
+// ---------------------------------------------------------------------
+const CP_HIST_HEAD = ['Date', 'Membre', 'Équipe', 'Ancien niveau', 'Nouveau niveau', 'Sens', 'Motif', 'Par', 'Commentaire'];
+const CP_HIST_STATE_KEY = 'cp.levelState.v1';
+
+function cpHistSheet_(ss, create) {
+  let sh = ss.getSheetByName(CP_SHEETS.hist);
+  if (sh) {
+    // Ancien format (10 colonnes, avec « Événement ») : conversion en une ligne par changement
+    if (String(sh.getRange(3, 4).getValue()).trim() === 'Événement') cpHistMigrate_(sh);
+    return sh;
+  }
+  if (!create) return null;
+  sh = ss.insertSheet(CP_SHEETS.hist);
+  cpHistFormat_(sh);
+  return sh;
+}
+
+function cpHistFormat_(sh) {
+  cpTitle_(sh, 'Historique Niveaux — une ligne à chaque changement de niveau', 'Journal écrit par script : décisions de la web app, rétrogradations / rétablissements de la règle RFT, modifications faites dans « ' + CP_SHEETS.team + ' ». Ne pas modifier les lignes existantes.');
+  sh.getRange(3, 1, 1, CP_HIST_HEAD.length).setValues([CP_HIST_HEAD]);
+  cpHeader_(sh.getRange(3, 1, 1, CP_HIST_HEAD.length));
+  sh.setFrozenRows(3);
+  sh.setColumnWidths(1, 1, 130); sh.setColumnWidths(2, 1, 200); sh.setColumnWidths(3, 1, 70); sh.setColumnWidths(4, 2, 110);
+  sh.setColumnWidths(6, 1, 90); sh.setColumnWidths(7, 1, 170); sh.setColumnWidths(8, 1, 180); sh.setColumnWidths(9, 1, 420);
+}
+
+function cpHistMigrate_(sh) {
+  const last = sh.getLastRow();
+  const old = last >= 4 ? sh.getRange(4, 1, last - 3, 10).getValues() : [];
+  const motif = { 'Montée (évaluation)': 'Évaluation', 'Descente (évaluation)': 'Évaluation', 'Rétrogradation auto (RFT)': 'Règle RFT',
+                  'Niveau rétabli (RFT)': 'Règle RFT', 'Modification manuelle': 'Modification manuelle' };
+  const state = cpHistState_();
+  const key = s => String(s).trim().toLowerCase();
+  const num = v => { const n = parseInt(v, 10); return isNaN(n) ? null : n; };
+  const rows = [];
+  old.forEach(r => {
+    if (String(r[1]).trim() === '') return;
+    if (num(r[6]) !== null) state[key(r[1])] = { off: num(r[6]), eff: num(r[7]) };
+    const from = num(r[4]), to = num(r[5]);
+    if (!motif[r[3]] || from === null || to === null || from === to) return;   // « Niveau initial » et « Maintien » ne sont pas des changements
+    rows.push([r[0], r[1], r[2], from, to, to > from ? 'Montée' : 'Descente', motif[r[3]], r[8], r[9]]);
+  });
+  cpHistSaveState_(state);
+  sh.clear();
+  cpHistFormat_(sh);
+  if (rows.length) {
+    sh.getRange(4, 1, rows.length, CP_HIST_HEAD.length).setValues(rows);
+    cpHistStyle_(sh, 4, rows.map(r => r[5]));
+  }
+}
+
+function cpHistStyle_(sh, r0, dirs) {
+  sh.getRange(r0, 1, dirs.length, 1).setNumberFormat('dd/mm/yyyy HH:mm');
+  sh.getRange(r0, 4, dirs.length, 3).setHorizontalAlignment('center');
+  sh.getRange(r0, 1, dirs.length, CP_HIST_HEAD.length).setBackgrounds(dirs.map(d => Array(CP_HIST_HEAD.length).fill(d === 'Montée' ? '#e6f6ec' : '#fde7e7')));
+}
+
+function cpHistState_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty(CP_HIST_STATE_KEY) || '{}'); } catch (e) { return {}; }
+}
+function cpHistSaveState_(state) {
+  PropertiesService.getScriptProperties().setProperty(CP_HIST_STATE_KEY, JSON.stringify(state));
+}
+
+function cpHistRead_(ss) {
+  const sh = cpHistSheet_(ss, false);
+  if (!sh || sh.getLastRow() < 4) return [];
+  const tz = ss.getSpreadsheetTimeZone();
+  const lv = v => { const n = parseInt(v, 10); return isNaN(n) ? null : n; };
+  return sh.getRange(4, 1, sh.getLastRow() - 3, CP_HIST_HEAD.length).getValues()
+    .filter(r => String(r[1]).trim() !== '')
+    .map(r => ({
+      date: r[0] instanceof Date ? Utilities.formatDate(r[0], tz, "yyyy-MM-dd'T'HH:mm") : String(r[0] || ''),
+      name: String(r[1]).trim(), team: String(r[2] || ''), from: lv(r[3]), to: lv(r[4]),
+      dir: String(r[5] || ''), reason: String(r[6] || ''), by: String(r[7] || ''), comment: String(r[8] || '')
+    }));
+}
+
+function cpHistAppend_(ss, entries) {
+  if (!entries.length) return;
+  const sh = cpHistSheet_(ss, true);
+  const r0 = Math.max(4, sh.getLastRow() + 1);
+  const dir = e => e.to > e.from ? 'Montée' : 'Descente';
+  sh.getRange(r0, 1, entries.length, CP_HIST_HEAD.length).setValues(entries.map(e =>
+    [e.date || new Date(), e.name, e.team || '', e.from, e.to, dir(e), e.reason, e.by || '', e.comment || '']));
+  cpHistStyle_(sh, r0, entries.map(dir));
+}
+
+function cpHistUser_() {
+  try { return Session.getActiveUser().getEmail() || ''; } catch (e) { return ''; }
+}
+
+// Compare le niveau effectif de chaque membre au dernier niveau mémorisé ; écrit une ligne s'il a changé.
+// À appeler sous verrou, après cpCompute_(). Ne fait rien en mode démo ni si « Niveaux Équipe » n'existe pas.
+// decided (facultatif) : { name, by, comment } pour attribuer le changement à une décision du responsable.
+function cpHistDetect_(ss, d, decided) {
+  if (d.demo || !ss.getSheetByName(CP_SHEETS.team)) return [];
+  cpHistSheet_(ss, false);   // migre l'ancien format si besoin (initialise aussi l'état mémorisé)
+  const key = s => String(s).trim().toLowerCase();
+  const state = cpHistState_(), now = new Date(), out = [];
+  d.members.forEach(m => {
+    const k = key(m.name), p = state[k];
+    state[k] = { off: m.level, eff: m.effLevel };
+    if (!p || p.eff === m.effLevel) return;   // premier passage ou niveau inchangé : pas de ligne
+    let reason, by, comment;
+    if (decided && key(decided.name) === k) {
+      reason = 'Évaluation'; by = decided.by; comment = decided.comment;
+    } else if (p.off !== m.level) {
+      reason = 'Modification manuelle'; by = 'Onglet ' + CP_SHEETS.team;
+      comment = 'Niveau officiel modifié directement dans l\'onglet « ' + CP_SHEETS.team + ' » (N' + p.off + ' → N' + m.level + ')';
+    } else {
+      reason = 'Règle RFT'; by = 'Automatique';
+      comment = m.effLevel < p.eff ? (m.gap || 'RFT sous le seuil') : 'RFT de nouveau au-dessus du seuil : niveau rétabli';
+    }
+    out.push({ date: now, name: m.name, team: m.team, from: p.eff, to: m.effLevel, reason: reason, by: by, comment: comment });
+  });
+  cpHistAppend_(ss, out);
+  cpHistSaveState_(state);
+  return out;
+}
+
+// Historique fictif (mode démo), même forme que cpHistRead_
+function cpDemoHistory_(members) {
+  const day = 86400000, now = Date.now(), out = [];
+  const iso = t => cpIso_(new Date(t)) + 'T09:00';
+  members.forEach((m, i) => {
+    const e = (t, from, to, reason, by, comment) => out.push({ date: iso(t), name: m.name, team: m.team, from: from, to: to, dir: to > from ? 'Montée' : 'Descente', reason: reason, by: by, comment: comment });
+    if (i % 3 === 0 && m.level > 1) e(now - (40 - i) * day, m.level - 1, m.level, 'Évaluation', 'Manager', 'Évaluation 93 % : monter');
+    if (i % 4 === 1 && m.level > 1 && !m.downgraded) {
+      e(now - (55 - i) * day, m.level, m.level - 1, 'Règle RFT', 'Automatique', 'RFT < 97 % sur 2 semaines consécutives');
+      e(now - (30 - i) * day, m.level - 1, m.level, 'Règle RFT', 'Automatique', 'RFT de nouveau au-dessus du seuil : niveau rétabli');
+    }
+    if (m.downgraded) e(now - 9 * day, m.level, m.effLevel, 'Règle RFT', 'Automatique', m.gap || '');
+  });
+  return out.sort((a, b) => a.date < b.date ? -1 : 1);
+}
+
+// Ajoute dans « Niveaux Équipe » chaque nom de la colonne Execution (DashBoard) qui n'y figure pas encore.
+// Nouveau membre : niveau 1, équipe vide, commentaire « à vérifier ». Les lignes existantes ne sont jamais modifiées.
+// À appeler sous verrou (LockService). Renvoie la liste des noms ajoutés.
+function cpSyncTeam_(ss) {
+  const st = ss.getSheetByName(CP_SHEETS.team);
+  if (!st) return [];
+  const key = s => String(s).trim().toLowerCase();
+  const known = {};
+  cpReadTeam_(ss).team.forEach(m => { known[key(m.name)] = true; });
+  const missing = cpDashboardNames_(ss).filter(n => !known[key(n)]);
+  if (!missing.length) return [];
+  const tz = ss.getSpreadsheetTimeZone();
+  const today = new Date();
+  const note = 'Ajouté automatiquement le ' + Utilities.formatDate(today, tz, 'dd/MM/yyyy') + ' : vérifier équipe et niveau';
+  let r0 = 4;
+  const lastRow = st.getLastRow();
+  if (lastRow >= 4) {
+    const names = st.getRange(4, 1, lastRow - 3, 1).getValues();
+    for (let i = names.length - 1; i >= 0; i--) if (String(names[i][0]).trim() !== '') { r0 = 4 + i + 1; break; }
+  }
+  const rows = missing.map(n => [n, '', 1, '', '', today, '—', '—', note, '', '', '']);
+  st.getRange(r0, 1, rows.length, 12).setValues(rows);
+  const rules = "'" + CP_SHEETS.rules + "'!";
+  st.getRange(r0, 4, rows.length, 2).setFormulas(missing.map((n, i) => {
+    const r = r0 + i;
+    return ["=IFERROR(INDEX(" + rules + "$B$5:$B$8,MATCH(C" + r + "," + rules + "$A$5:$A$8,0)),\"\")",
+            "=IFERROR(INDEX(" + rules + "$C$5:$C$8,MATCH(C" + r + "," + rules + "$A$5:$A$8,0)),\"\")"];
+  }));
+  st.getRange(r0, 6, rows.length, 1).setNumberFormat('dd/mm/yyyy');
+  st.getRange(r0, 9, rows.length, 1).setBackground('#fff3d1');
+  return missing;
 }
 
 // ---------------------------------------------------------------------
@@ -523,6 +773,58 @@ function cpSection_(sh, row, text, width) {
   sh.getRange(row, 1).setValue(text);
 }
 
+function cpBuildRulesSheet_(sh, params) {
+  sh.clear();
+  cpTitle_(sh, 'Seuils & Règles — niveaux de compétence', 'Règles officielles (niveaux 1-4, RFT ≥ 97 %). Les cellules bleu clair sont modifiables ; la web app lit cet onglet.');
+  cpSection_(sh, 3, '1. Définition des niveaux (1 = Beginner, 4 = TFP)', 8);
+  sh.getRange(4, 1, 1, 5).setValues([['Niveau', 'Intitulé', 'Auto-livraison (sans CC) · Cross-check', 'Exécution', 'Types de routings exécutables']]);
+  cpHeader_(sh.getRange(4, 1, 1, 5));
+  sh.getRange(CP_R.lvlRow, 1, 4, 5).setValues(CP_DEFAULT_LEVELS);
+  cpSection_(sh, 10, '2. Règle de performance obligatoire (RFT) et évaluation de montée', 8);
+  sh.getRange(11, 1, 1, 5).setValues([['Niveau', 'RFT min. % (pour conserver auto-livraison et cross-check)', 'Semaines consécutives sous le seuil → descente (-1)', 'Semaines consécutives ≥ seuil → niveau rétabli', 'Score de référence de l\'évaluation % (indicatif : le responsable décide)']]);
+  cpHeader_(sh.getRange(11, 1, 1, 5));
+  sh.getRange(CP_R.thrRow, 1, 4, 5).setValues(CP_DEFAULT_THR);
+  cpSection_(sh, 17, '3. Paramètres généraux', 8);
+  sh.getRange(CP_R.parRow, 1, CP_R.nPar, 3).setValues(params);
+  sh.getRange(CP_R.lvlRow, 2, 4, 4).setBackground('#eef5fd').setWrap(true).setVerticalAlignment('top');
+  sh.getRange(CP_R.thrRow, 2, 4, 4).setBackground('#eef5fd').setHorizontalAlignment('center');
+  sh.getRange(CP_R.parRow, 2, CP_R.nPar, 1).setBackground('#eef5fd');
+  sh.getRange(CP_R.parRow + 3, 2).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['OUI', 'NON'], true).build());
+  sh.getRange(CP_R.parRow + 7, 2).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['OUI', 'NON'], true).build());
+  sh.getRange(27, 1).setValue('Règles d\'évaluation').setFontWeight('bold');
+  sh.getRange(28, 1).setValue('• Descente : RFT hebdomadaire < seuil pendant N semaines consécutives → baisse immédiate d\'un niveau (appliquée automatiquement).   • Rétablissement : RFT ≥ seuil pendant M semaines consécutives → niveau d\'origine rétabli.   • Seules les semaines complètes (lundi-dimanche) comptent ; une semaine sans livrable est ignorée.');
+  sh.getRange(29, 1).setValue('• Évaluation : saisir le score dans « Niveaux Équipe » (colonne Score évaluation) ; le responsable décide s\'il est suffisant pour monter, descendre ou maintenir le niveau (seuil indicatif : 90 %).   • Cartes de contrôle par gamme : ratio temps réel ÷ target (%) ; limites = moyenne ± k σ ; anomalie = point hors limites ou série de N points du même côté.');
+  sh.getRange(28, 1, 2, 1).setWrap(false).setFontColor('#475569');
+  sh.setColumnWidths(1, 1, 210); sh.setColumnWidths(2, 1, 220); sh.setColumnWidths(3, 1, 330); sh.setColumnWidths(4, 1, 330); sh.setColumnWidths(5, 4, 200);
+  sh.setRowHeight(11, 64);
+  sh.setFrozenRows(2);
+}
+
+// Migration : réécrit « Seuils & Règles » (conserve les paramètres) et ajoute les colonnes d'évaluation dans « Niveaux Équipe »
+function cpApplyOfficialRules_() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let params = CP_DEFAULT_PARAMS.map(r => r.slice());
+  let sh = ss.getSheetByName(CP_SHEETS.rules);
+  if (sh) {
+    const c = sh.getRange(CP_R.parRow, 1, CP_R.nPar, 3).getValues();
+    c.forEach((r, i) => { if (r[1] !== '' && i !== 0) params[i][1] = r[1]; });      // la fenêtre repasse à 12 semaines
+  } else sh = ss.insertSheet(CP_SHEETS.rules);
+  cpBuildRulesSheet_(sh, params);
+  const st = ss.getSheetByName(CP_SHEETS.team);
+  if (st) {
+    if (st.getMaxColumns() < 12) st.insertColumnsAfter(st.getMaxColumns(), 12 - st.getMaxColumns());
+    st.getRange(3, 11, 1, 2).setValues([['Score évaluation (%)', 'Date évaluation']]);
+    cpHeader_(st.getRange(3, 11, 1, 2));
+    st.getRange(4, 11, 60, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireNumberBetween(0, 100).setAllowInvalid(false).build()).setBackground('#fff8e6').setHorizontalAlignment('center');
+    st.getRange(4, 12, 60, 1).setNumberFormat('dd/mm/yyyy').setBackground('#fff8e6');
+    st.setColumnWidths(11, 1, 140); st.setColumnWidths(12, 1, 130);
+    st.getRange(1, 1).setValue('Niveaux Équipe — membres et niveaux de compétence');
+    st.getRange(2, 1).setValue('Source de vérité des niveaux (1 à 4). « Niveau » = niveau officiel ; une rétrogradation RFT s\'applique automatiquement (voir Suivi Progression). Saisir le score d\'une évaluation en colonne K : le responsable décide ensuite (monter, descendre ou maintenir).');
+  }
+  const r = refreshCompetencyTabs();
+  return 'Règles officielles appliquées.\n' + r.members + ' membre(s) recalculé(s).\nPensez à vérifier le niveau officiel de chaque membre dans « Niveaux Équipe ».';
+}
+
 function setupCompetencyTabs() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const created = [];
@@ -531,29 +833,7 @@ function setupCompetencyTabs() {
   let sh = ss.getSheetByName(CP_SHEETS.rules);
   if (!sh) {
     sh = ss.insertSheet(CP_SHEETS.rules);
-    cpTitle_(sh, 'Seuils & Règles — niveaux de compétence', 'Valeurs fictives (hypothèses) à remplacer par les seuils fournis par Mouad. Les cellules bleu clair sont modifiables ; la web app lit cet onglet.');
-    cpSection_(sh, 3, '1. Définition des niveaux (1 = le plus bas, 4 = le plus haut)', 8);
-    sh.getRange(4, 1, 1, 5).setValues([['Niveau', 'Intitulé', 'Droits', 'Tâches autorisées', 'Gammes accessibles']]);
-    cpHeader_(sh.getRange(4, 1, 1, 5));
-    sh.getRange(CP_R.lvlRow, 1, 4, 5).setValues(CP_DEFAULT_LEVELS);
-    cpSection_(sh, 10, '2. Seuils de changement de niveau (fournis par Mouad) — indicateurs calculés sur la fenêtre d\'évaluation', 8);
-    sh.getRange(11, 1, 1, 8).setValues([['Niveau', 'Volume min. (livrables)', 'RFT min. % (pour atteindre ce niveau)', 'OTD min. % (pour atteindre ce niveau)', 'Efficacité min. % (target ÷ réel)', 'Rework moy. max (h / livrable)', 'RFT plancher % (pour rester à ce niveau)', 'OTD plancher % (pour rester à ce niveau)']]);
-    cpHeader_(sh.getRange(11, 1, 1, 8));
-    sh.getRange(CP_R.thrRow, 1, 4, 8).setValues(CP_DEFAULT_THR);
-    cpSection_(sh, 17, '3. Paramètres généraux', 8);
-    sh.getRange(CP_R.parRow, 1, CP_R.nPar, 3).setValues(CP_DEFAULT_PARAMS);
-    sh.getRange(CP_R.lvlRow, 2, 4, 4).setBackground('#eef5fd').setWrap(true).setVerticalAlignment('top');
-    sh.getRange(CP_R.thrRow, 2, 4, 7).setBackground('#eef5fd').setHorizontalAlignment('center');
-    sh.getRange(CP_R.parRow, 2, CP_R.nPar, 1).setBackground('#eef5fd');
-    sh.getRange(CP_R.parRow + 3, 2).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['OUI', 'NON'], true).build());
-    sh.getRange(CP_R.parRow + 7, 2).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['OUI', 'NON'], true).build());
-    sh.getRange(27, 1).setValue('Règles d\'évaluation').setFontWeight('bold');
-    sh.getRange(28, 1).setValue('• Montée : tous les critères du niveau SUIVANT (volume, RFT, OTD, efficacité, rework) sont atteints sur la fenêtre → proposition envoyée à Mouad.   • Descente : RFT ou OTD sous les planchers du niveau ACTUEL (au moins ' + CP_MIN_EVAL + ' livrables) → proposition de descente.   • Rien ne change sans validation de Mouad.');
-    sh.getRange(29, 1).setValue('• Cartes de contrôle par gamme : ratio temps réel ÷ target (%) de chaque livrable ; limites = moyenne ± k σ (calculées sans les points aberrants) ; anomalie = point hors limites ou série de N points du même côté de la moyenne.');
-    sh.getRange(28, 1, 2, 1).setWrap(false).setFontColor('#475569');
-    sh.setColumnWidths(1, 1, 210); sh.setColumnWidths(2, 1, 170); sh.setColumnWidths(3, 1, 330); sh.setColumnWidths(4, 1, 330); sh.setColumnWidths(5, 4, 200);
-    sh.setRowHeight(11, 48);
-    sh.setFrozenRows(2);
+    cpBuildRulesSheet_(sh, CP_DEFAULT_PARAMS);
     created.push(CP_SHEETS.rules);
   }
 
@@ -562,11 +842,11 @@ function setupCompetencyTabs() {
   if (!st) {
     st = ss.insertSheet(CP_SHEETS.team);
     cpTitle_(st, 'Niveaux Équipe — membres et niveaux de compétence', 'Source de vérité des niveaux (1 à 4). « Proposition » et « Dernière évaluation » sont mises à jour par Suivi Progression ; « Décision » est à renseigner par Mouad.');
-    st.getRange(3, 1, 1, 10).setValues([['Membre', 'Équipe', 'Niveau (1-4)', 'Intitulé', 'Droits', 'Niveau depuis le', 'Proposition', 'Décision', 'Commentaire', 'Dernière évaluation']]);
-    cpHeader_(st.getRange(3, 1, 1, 10));
+    st.getRange(3, 1, 1, 12).setValues([['Membre', 'Équipe', 'Niveau (1-4)', 'Intitulé', 'Droits', 'Niveau depuis le', 'Proposition', 'Décision', 'Commentaire', 'Dernière évaluation', 'Score évaluation (%)', 'Date évaluation']]);
+    cpHeader_(st.getRange(3, 1, 1, 12));
     const team = cpDefaultTeam_(ss);
-    const rows = team.map((m, i) => [m.name, m.team, m.level, '', '', cpParseDate_(m.since), '—', '—', '', '']);
-    st.getRange(4, 1, rows.length, 10).setValues(rows);
+    const rows = team.map((m, i) => [m.name, m.team, m.level, '', '', cpParseDate_(m.since), '—', '—', '', '', '', '']);
+    st.getRange(4, 1, rows.length, 12).setValues(rows);
     const lr = rows.length;
     for (let i = 0; i < lr; i++) {
       const r = 4 + i;
@@ -575,7 +855,7 @@ function setupCompetencyTabs() {
     }
     st.getRange(4, 3, 60, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireNumberBetween(1, 4).setAllowInvalid(false).build());
     st.getRange(4, 2, 60, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['FO', 'BO'], true).build());
-    st.getRange(4, 8, 60, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['En attente', 'Validé', 'Refusé', '—'], true).build());
+    st.getRange(4, 8, 60, 1).setDataValidation(SpreadsheetApp.newDataValidation().requireValueInList(['En attente', 'Automatique', '—'], true).build());
     st.getRange(4, 6, 60, 1).setNumberFormat('dd/mm/yyyy');
     st.getRange(4, 10, 60, 1).setNumberFormat('dd/mm/yyyy');
     st.getRange(4, 3, 60, 1).setHorizontalAlignment('center').setFontWeight('bold');
@@ -598,38 +878,39 @@ function setupCompetencyTabs() {
 // ---------------------------------------------------------------------
 //  Écriture de « Suivi Progression » + mise à jour de « Niveaux Équipe »
 // ---------------------------------------------------------------------
-const CP_STATUS_LABEL = { promotion: 'Éligible à la montée', risque: 'Risque de descente', stable: 'Stable', donnees: 'Données insuffisantes' };
-const CP_STATUS_COLOR = { promotion: '#e6f6e6', risque: '#fde7e7', stable: '#eef5fd', donnees: '#f1f5f9' };
+const CP_STATUS_LABEL = { promotion: 'Évaluation à décider', risque: 'Vigilance : RFT sous le seuil', retrograde: 'Rétrogradé (−1)', stable: 'OK', donnees: 'Données insuffisantes' };
+const CP_STATUS_COLOR = { promotion: '#e6f6e6', risque: '#fff3d1', retrograde: '#fde7e7', stable: '#eef5fd', donnees: '#f1f5f9' };
 
 function refreshCompetencyTabs() {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
+    const added = cpSyncTeam_(ss);
     const d = cpCompute_();
+    d.added = added;
+    cpHistDetect_(ss, d);
     let sp = ss.getSheetByName(CP_SHEETS.prog);
     if (!sp) sp = ss.insertSheet(CP_SHEETS.prog);
     sp.clear();
     const stamp = Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'dd/MM/yyyy HH:mm');
-    cpTitle_(sp, 'Suivi Progression — indicateurs vs seuils', 'Actualisé le ' + stamp + ' · fenêtre : ' + d.window + ' semaines · ' + (d.demo ? 'MODE DÉMO (données fictives)' : 'données réelles (onglet DashBoard)') + ' · valeurs écrites par script (menu Compétences ▸ Actualiser)');
+    cpTitle_(sp, 'Suivi Progression — RFT hebdomadaire vs seuil', 'Actualisé le ' + stamp + ' · fenêtre : ' + d.window + ' semaines · ' + (d.demo ? 'MODE DÉMO (données fictives)' : 'données réelles (onglet DashBoard)') + ' · valeurs écrites par script (menu Compétences ▸ Actualiser)');
 
     // Bloc 1 : membres
-    cpSection_(sp, 3, '1. Progression de chaque membre vers le niveau suivant', 12);
-    sp.getRange(4, 1, 1, 12).setValues([['Membre', 'Équipe', 'Niveau', 'Volume', 'RFT %', 'OTD %', 'Efficacité %', 'Rework moy. (h)', 'Critères du niveau suivant', 'Progression %', 'Statut', 'Écart / prochaine étape']]);
-    cpHeader_(sp.getRange(4, 1, 1, 12));
-    const rows = d.members.map(m => [m.name, m.team, m.level, m.stats.n, m.stats.rftPct, m.stats.otdPct, m.stats.effPct, m.stats.reworkAvg,
-      m.criteria.length ? m.criteria.filter(c => c.ok).length + ' / ' + m.criteria.length : '—', m.progress == null ? '—' : m.progress, CP_STATUS_LABEL[m.status], m.gap]);
+    cpSection_(sp, 3, '1. RFT hebdomadaire et niveau effectif de chaque membre (règle : RFT ≥ seuil, descente après N semaines en dessous)', 13);
+    sp.getRange(4, 1, 1, 13).setValues([['Membre', 'Équipe', 'Niveau', 'Niveau effectif', 'Volume', 'RFT % (fenêtre)', 'OTD %', 'Efficacité %', 'Rework moy. (h)', 'RFT par semaine (dernières semaines)', 'Compteur', 'Statut', 'Détail']]);
+    cpHeader_(sp.getRange(4, 1, 1, 13));
+    const rows = d.members.map(m => [m.name, m.team, m.level, m.effLevel, m.stats.n, m.stats.rftPct, m.stats.otdPct, m.stats.effPct, m.stats.reworkAvg,
+      m.weeks.length ? m.weeks.map(w => w.label + ' ' + w.rft + '%').join(' · ') : '—', m.counter, CP_STATUS_LABEL[m.status], m.gap]);
     if (rows.length) {
-      sp.getRange(5, 1, rows.length, 12).setValues(rows);
-      sp.getRange(5, 5, rows.length, 3).setNumberFormat('0.0"%"');
-      sp.getRange(5, 10, rows.length, 1).setNumberFormat('0"%"');
-      sp.getRange(5, 3, rows.length, 8).setHorizontalAlignment('center');
+      sp.getRange(5, 1, rows.length, 13).setValues(rows);
+      sp.getRange(5, 6, rows.length, 3).setNumberFormat('0.0"%"');
+      sp.getRange(5, 3, rows.length, 9).setHorizontalAlignment('center');
       d.members.forEach((m, i) => {
-        sp.getRange(5 + i, 11).setBackground(CP_STATUS_COLOR[m.status]).setFontWeight('bold');
-        m.criteria.forEach(c => {
-          const idx = { vol: 4, rft: 5, otd: 6, eff: 7, rework: 8 }[c.key];
-          sp.getRange(5 + i, idx).setFontColor(c.ok ? '#0a7a0a' : '#b42323');
-        });
+        const thr = d.thresholds[m.level] || { rft: 97 };
+        sp.getRange(5 + i, 12).setBackground(CP_STATUS_COLOR[m.status]).setFontWeight('bold');
+        if (m.stats.n > 0) sp.getRange(5 + i, 6).setFontColor(m.stats.rftPct >= thr.rft ? '#0a7a0a' : '#b42323');
+        if (m.downgraded) sp.getRange(5 + i, 4).setFontColor('#b42323').setFontWeight('bold');
       });
     }
     let row = 5 + rows.length + 1;
@@ -680,7 +961,7 @@ function refreshCompetencyTabs() {
       sp.getRange(row, 1, prow.length, 4).setValues(prow); sp.getRange(row, 2, prow.length, 3).setHorizontalAlignment('center');
       an.pairs.forEach((x, i) => sp.getRange(row + i, 4).setFontWeight('bold').setBackground(x.significant ? '#fde7e7' : '#e6f6e6'));
     }
-    sp.setColumnWidths(1, 1, 200); sp.setColumnWidths(2, 10, 120); sp.setColumnWidths(9, 1, 170); sp.setColumnWidths(11, 1, 170); sp.setColumnWidths(12, 1, 380);
+    sp.setColumnWidths(1, 1, 200); sp.setColumnWidths(2, 9, 110); sp.setColumnWidths(10, 1, 300); sp.setColumnWidths(11, 1, 150); sp.setColumnWidths(12, 1, 200); sp.setColumnWidths(13, 1, 420);
     sp.setFrozenRows(2);
 
     // Mise à jour de « Niveaux Équipe »
@@ -691,10 +972,10 @@ function refreshCompetencyTabs() {
         if (!m.row) return;
         st.getRange(m.row, 7, 1, 2).setValues([[m.proposal, m.decision]]);
         st.getRange(m.row, 10).setValue(today);
-        st.getRange(m.row, 7).setBackground(m.proposalType === 'up' ? '#e6f6e6' : (m.proposalType === 'down' ? '#fde7e7' : null));
+        st.getRange(m.row, 7).setBackground(m.proposalType === 'review' ? '#fff3d1' : (m.proposalType === 'down' ? '#fde7e7' : null));
       });
     }
-    return { members: d.members.length, pending: d.pending, demo: d.demo };
+    return { members: d.members.length, pending: d.pending, demo: d.demo, added: d.added || [] };
   } finally {
     lock.releaseLock();
   }
@@ -705,44 +986,56 @@ function refreshCompetencyTabs() {
 // ---------------------------------------------------------------------
 function notifyResponsible() {
   const d = cpCompute_();
-  const list = d.members.filter(m => m.proposalType !== 'none' && m.decision === 'En attente');
-  if (!list.length) return { sent: false, count: 0, message: 'Aucune proposition en attente de validation.' };
-  const lines = list.map(m => '• ' + m.name + ' (N' + m.level + ') : ' + m.proposal + ' — ' + m.gap +
-    ' [vol ' + m.stats.n + ', RFT ' + m.stats.rftPct + '%, OTD ' + m.stats.otdPct + '%, eff. ' + m.stats.effPct + '%]');
-  const body = 'Bonjour ' + d.params.resp + ',\n\n' + list.length + ' proposition(s) de changement de niveau attendent votre décision :\n\n' + lines.join('\n') +
-    '\n\nValidez ou refusez dans l\'onglet « Niveaux Équipe » (colonne Décision) ou dans la web app (Compétences ▸ Équipe & Niveaux).';
+  const ups = d.members.filter(m => m.proposalType === 'review' && m.decision === 'En attente');
+  const downs = d.members.filter(m => m.downgraded);
+  if (!ups.length && !downs.length) return { sent: false, count: 0, message: 'Rien à signaler : aucune évaluation à décider, aucune rétrogradation en cours.' };
+  const parts = [];
+  if (ups.length) parts.push(ups.length + ' évaluation(s) à décider (monter, descendre ou maintenir) :\n' + ups.map(m => '• ' + m.name + ' (N' + m.level + ') — ' + m.gap).join('\n'));
+  if (downs.length) parts.push(downs.length + ' rétrogradation(s) automatique(s) en cours (RFT sous le seuil) :\n' + downs.map(m => '• ' + m.name + ' (N' + m.level + ' → N' + m.effLevel + ') — ' + m.counter + ' · ' + m.gap).join('\n'));
+  const body = 'Bonjour ' + d.params.resp + ',\n\n' + parts.join('\n\n') +
+    '\n\nLes décisions se prennent dans la web app (Compétences ▸ Équipe & Niveaux) ou en modifiant le niveau dans l\'onglet « Niveaux Équipe ». Les rétrogradations RFT sont appliquées automatiquement et levées après ' + ((d.thresholds[2] || {}).weeksUp || 2) + ' semaines consécutives au-dessus du seuil.';
+  const subject = 'Compétences — ' + ups.length + ' évaluation(s) à décider, ' + downs.length + ' rétrogradation(s) en cours';
+  const count = ups.length + downs.length;
   if (!d.params.notify) {
-    return { sent: false, count: list.length, message: 'Notifications désactivées (Seuils & Règles ▸ « Notifications email actives » = NON). Simulation : ' + list.length + ' alerte(s) pour ' + d.params.resp + ' (' + d.params.email + ').' };
+    return { sent: false, count: count, message: 'Notifications désactivées (Seuils & Règles ▸ « Notifications email actives » = NON). Simulation : ' + ups.length + ' évaluation(s) et ' + downs.length + ' rétrogradation(s) pour ' + d.params.resp + ' (' + d.params.email + ').' };
   }
-  MailApp.sendEmail(d.params.email, 'Compétences — ' + list.length + ' changement(s) de niveau à valider', body);
-  return { sent: true, count: list.length, message: 'Email envoyé à ' + d.params.resp + ' (' + d.params.email + ') : ' + list.length + ' proposition(s).' };
+  MailApp.sendEmail(d.params.email, subject, body);
+  return { sent: true, count: count, message: 'Email envoyé à ' + d.params.resp + ' (' + d.params.email + ') : ' + ups.length + ' évaluation(s), ' + downs.length + ' rétrogradation(s).' };
 }
 
 function decideLevelChange(name, decision, comment) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const st = ss.getSheetByName(CP_SHEETS.team);
   if (!st) throw new Error('Onglet « ' + CP_SHEETS.team + ' » introuvable : lancez Compétences ▸ Initialiser les 3 onglets.');
-  if (['Validé', 'Refusé', 'En attente'].indexOf(decision) === -1) throw new Error('Décision invalide.');
+  if (['Monter', 'Descendre', 'Maintenir'].indexOf(decision) === -1) throw new Error('Décision invalide.');
   const lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
     const d = cpCompute_();
     const m = d.members.filter(x => x.name === name)[0];
     if (!m || !m.row) throw new Error('Membre introuvable : ' + name);
+    if (m.proposalType !== 'review') throw new Error('Aucune évaluation à décider pour ' + name + '.');
     const stamp = Utilities.formatDate(new Date(), ss.getSpreadsheetTimeZone(), 'dd/MM/yyyy');
-    const note = (comment ? comment + ' — ' : '') + decision + ' le ' + stamp + ' par ' + d.params.resp;
-    if (decision === 'Validé') {
-      if (m.proposalType === 'none') throw new Error('Aucune proposition à valider pour ' + name + '.');
-      st.getRange(m.row, 3).setValue(m.proposalTo);
+    let to = m.level;
+    if (decision === 'Monter') to = Math.min(4, m.level + 1);
+    if (decision === 'Descendre') to = Math.max(1, m.level - 1);
+    const note = (comment ? comment + ' — ' : '') + 'Évaluation ' + (m.assessScore !== null ? m.assessScore + ' %' : '') + ' : ' + decision.toLowerCase() + ' (' + stamp + ', ' + d.params.resp + ')';
+    if (to !== m.level) {
+      st.getRange(m.row, 3).setValue(to);
       st.getRange(m.row, 6).setValue(new Date());
-      st.getRange(m.row, 7, 1, 2).setValues([['—', '—']]);
-      st.getRange(m.row, 9).setValue('N' + m.level + ' → N' + m.proposalTo + ' · ' + note);
-    } else {
-      st.getRange(m.row, 7, 1, 2).setValues([[m.proposal, decision]]);
-      st.getRange(m.row, 9).setValue(note);
     }
+    st.getRange(m.row, 7, 1, 2).setValues([['—', '—']]);
+    if (st.getMaxColumns() >= 12) st.getRange(m.row, 11, 1, 2).clearContent();
+    st.getRange(m.row, 9).setValue((to !== m.level ? 'N' + m.level + ' → N' + to + ' · ' : 'N' + m.level + ' maintenu · ') + note);
+    // Journal : d'abord l'état d'avant la décision (rattrape d'autres écarts éventuels),
+    // puis l'état d'après : si le niveau a changé, la ligne est attribuée à l'évaluation (pas de ligne si « Maintenir »)
+    cpHistDetect_(ss, d);
+    SpreadsheetApp.flush();
+    const d2 = cpCompute_();
+    cpHistDetect_(ss, d2, { name: name, by: cpHistUser_() || d.params.resp, comment: note });
+    d2.history = d2.demo ? cpDemoHistory_(d2.members) : cpHistRead_(ss);
+    return d2;
   } finally {
     lock.releaseLock();
   }
-  return cpCompute_();
 }
